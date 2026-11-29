@@ -20,6 +20,7 @@ const icons = {
   minus: '<path d="M4 12h16"/>',
   hand: '<path d="M8 13V5a1.5 1.5 0 0 1 3 0v6-8a1.5 1.5 0 0 1 3 0v8-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v6a8 8 0 0 1-15 4l-3-5a1.6 1.6 0 0 1 2.5-2Z"/>',
   move: '<path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4m12-8 4 4-4 4"/>',
+  'rotate-3d': '<path d="M20 11a8 8 0 1 0-4 7m4-7V5m0 6h-6M4 13a8 8 0 0 0 4 5m-4-5v6m0-6h6"/>',
   'link-2': '<path d="M9 16H7a4 4 0 0 1 0-8h2m6 0h2a4 4 0 1 1 0 8h-2m-7-4h8"/>',
 }
 function icon(name) {
@@ -173,12 +174,22 @@ let mode = 'add'
 let selected = null
 let glueFace = null
 let moveMode = 'translate'
-let cut = {offset: 0, tilt: 0, turn: 0}
+const sheetAxis = new THREE.Vector3(0, 0, 1)
+const cut = {
+  offset: 0,
+  rotation: new THREE.Quaternion(),
+}
+function resetSheet() {
+  cut.offset = 0
+  cut.rotation.setFromUnitVectors(sheetAxis, new THREE.Vector3(1, .25, .75).normalize())
+}
 let history = []
 let historyIndex = -1
 const leafMeshes = () => solids.children.flatMap(object => object.isMesh ? [object] : object.children)
 const rootOf = mesh => mesh.parent === solids ? mesh : mesh.parent
 const panel = $('#tool-panel')
+const sheetHandle = $('#sheet-handle')
+const handlePoint = new THREE.Vector3()
 
 function disposeMesh(mesh) {
   mesh.geometry.dispose()
@@ -305,7 +316,7 @@ function addShape(type) {
 function setMode(value) {
   mode = value
   clearGlueFace()
-  cut = {offset: 0, tilt: 0, turn: 0}
+  resetSheet()
   $$('.dock button').forEach(button => {
     const active = button.dataset.mode === mode
     button.classList.toggle('active', active)
@@ -330,6 +341,8 @@ function refresh() {
   const root = selected && rootOf(selected)
   transform.detach()
   planeDisplay.visible = Boolean(mode === 'cut' && selected)
+  sheetHandle.hidden = !planeDisplay.visible
+  panel.classList.toggle('cut-panel', mode === 'cut')
   selection.visible = Boolean(selected && (mode === 'move' || mode === 'cut'))
   panel.hidden = !selected || !['cut', 'move'].includes(mode)
   $('#count').textContent = 'かたち ' + leafMeshes().length + 'こ'
@@ -356,18 +369,17 @@ function refresh() {
     size.onchange = commit
   }
   if (mode === 'cut') {
-    hint(selected ? 'シートを あわせて きってみよう' : 'きりたい かたちを タップ')
+    hint(selected ? 'シートを ドラッグで くるくる' : 'きりたい かたちを タップ')
     if (!selected) return
-    panel.innerHTML = '<h3>きる シート</h3>' + slider('offset', 'ばしょ', -100, 100, 1, cut.offset, '%')
-      + slider('turn', 'むき', -180, 180, 1, cut.turn, '°') + slider('tilt', 'かたむき', -90, 90, 1, cut.tilt, '°')
+    panel.innerHTML = slider('offset', 'ばしょ', -100, 100, 1, cut.offset, '%')
       + '<button class="primary" id="perform-cut">' + icon('scissors') + ' ここで きる</button>'
-    panel.querySelectorAll('input').forEach(input => {
-      input.oninput = () => {
-        cut[input.dataset.key] = Number(input.value)
-        input.nextElementSibling.value = input.value + (input.dataset.key === 'offset' ? '%' : '°')
-        updatePlane()
-      }
-    })
+    const offset = panel.querySelector('input')
+    offset.setAttribute('aria-label', 'シートの ばしょ')
+    offset.oninput = () => {
+      cut.offset = Number(offset.value)
+      offset.nextElementSibling.value = offset.value + '%'
+      updatePlane()
+    }
     panel.querySelector('#perform-cut').onclick = performCut
     updatePlane()
   }
@@ -388,9 +400,7 @@ function removeSelected() {
 
 function updatePlane() {
   selected.updateWorldMatrix(true, false)
-  const tilt = THREE.MathUtils.degToRad(cut.tilt)
-  const turn = THREE.MathUtils.degToRad(cut.turn)
-  const normal = new THREE.Vector3(Math.cos(tilt) * Math.cos(turn), Math.sin(tilt), Math.cos(tilt) * Math.sin(turn))
+  const normal = sheetAxis.clone().applyQuaternion(cut.rotation)
   const vertices = selected.geometry.getAttribute('position')
   const point = new THREE.Vector3()
   let min = Infinity
@@ -405,7 +415,7 @@ function updatePlane() {
   const offset = THREE.MathUtils.lerp(min, max, (cut.offset + 100) / 200)
   center.addScaledVector(normal, offset - center.dot(normal))
   planeDisplay.position.copy(center)
-  planeDisplay.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal)
+  planeDisplay.quaternion.copy(cut.rotation)
   planeDisplay.scale.setScalar(Math.max(.6, bounds.getSize(new THREE.Vector3()).length() * 1.18))
   return new THREE.Plane().setFromNormalAndCoplanarPoint(normal, center)
 }
@@ -513,6 +523,80 @@ function pickGlue(mesh, face) {
 const ray = new THREE.Raycaster()
 const pointers = new Map()
 const canvas = renderer.domElement
+let sheetDrag = null
+
+function aimRay(event) {
+  const rect = canvas.getBoundingClientRect()
+  ray.setFromCamera(new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1), camera)
+}
+
+function rotateSheet(dx, dy) {
+  const angle = Math.hypot(dx, dy) * Math.PI / Math.max(150, viewport.clientHeight * .48)
+  if (!angle) return
+  const axis = new THREE.Vector3(dy, dx, 0).normalize().applyQuaternion(camera.quaternion)
+  cut.rotation.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, angle)).normalize()
+  updatePlane()
+  hint('シートを ドラッグで くるくる')
+}
+
+function positionSheetHandle() {
+  if (!planeDisplay.visible) return
+  handlePoint.copy(planeDisplay.position).project(camera)
+  sheetHandle.style.left = ((handlePoint.x + 1) * 50) + '%'
+  sheetHandle.style.top = ((1 - handlePoint.y) * 50) + '%'
+}
+
+function startSheetDrag(event) {
+  if (sheetDrag) {
+    event.stopImmediatePropagation()
+    return
+  }
+  if (!planeDisplay.visible || event.button !== 0 || pointers.size) return
+  if (event.currentTarget === canvas) {
+    aimRay(event)
+    planeMesh.updateWorldMatrix(true, false)
+    const sheet = ray.intersectObject(planeMesh, false)[0]
+    if (!sheet) return
+    const solid = ray.intersectObjects(leafMeshes(), false)[0]
+    if (solid && solid.object !== selected) return
+  }
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  const target = event.currentTarget
+  target.setPointerCapture(event.pointerId)
+  sheetDrag = {id: event.pointerId, x: event.clientX, y: event.clientY}
+  orbit.enabled = false
+  viewport.classList.add('sheet-dragging')
+}
+
+function moveSheetDrag(event) {
+  if (event.pointerId !== sheetDrag?.id || !planeDisplay.visible) return
+  rotateSheet(event.clientX - sheetDrag.x, event.clientY - sheetDrag.y)
+  sheetDrag.x = event.clientX
+  sheetDrag.y = event.clientY
+}
+
+function finishSheetDrag(event) {
+  if (event.pointerId !== sheetDrag?.id) return
+  sheetDrag = null
+  orbit.enabled = true
+  viewport.classList.remove('sheet-dragging')
+}
+
+for (const target of [canvas, sheetHandle]) {
+  target.addEventListener('pointerdown', startSheetDrag, true)
+  target.addEventListener('pointermove', moveSheetDrag)
+  target.addEventListener('pointerup', finishSheetDrag)
+  target.addEventListener('pointercancel', finishSheetDrag)
+  target.addEventListener('lostpointercapture', finishSheetDrag)
+}
+sheetHandle.addEventListener('keydown', event => {
+  const direction = {ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0]}[event.key]
+  if (!direction) return
+  event.preventDefault()
+  rotateSheet(direction[0] * 8, direction[1] * 8)
+})
+
 canvas.addEventListener('pointerdown', event => {
   if (pointers.size) for (const pointer of pointers.values()) pointer.multiple = true
   pointers.set(event.pointerId, {x: event.clientX, y: event.clientY, multiple: pointers.size > 0, gizmo: transform.dragging})
@@ -522,8 +606,7 @@ canvas.addEventListener('pointerup', event => {
   const start = pointers.get(event.pointerId)
   pointers.delete(event.pointerId)
   if (!start || start.multiple || start.gizmo || event.button !== 0 || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6) return
-  const rect = canvas.getBoundingClientRect()
-  ray.setFromCamera(new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1), camera)
+  aimRay(event)
   const hit = ray.intersectObjects(leafMeshes(), false)[0]
   if (mode === 'glue') {
     if (hit) pickGlue(hit.object, hit.object.userData.faces[hit.object.geometry.userData.faceIds[hit.faceIndex]])
@@ -539,7 +622,7 @@ canvas.addEventListener('pointerup', event => {
     return
   }
   selected = hit?.object ?? null
-  cut = {offset: 0, tilt: 0, turn: 0}
+  resetSheet()
   refresh()
 })
 
@@ -595,4 +678,5 @@ renderer.setAnimationLoop(() => {
   if (selection.visible && selected) selection.box.setFromObject(mode === 'move' ? rootOf(selected) : selected, true)
   updateShadows()
   renderer.render(scene, camera)
+  positionSheetHandle()
 })
