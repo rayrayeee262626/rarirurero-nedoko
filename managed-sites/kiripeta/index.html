@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="立体をおいて、きって、くっつける。自由に遊べる3D工作アプリ。">
+  <meta name="theme-color" content="#f7f7fc">
+  <title>きりぺたっ｜3Dこうさくしつ</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" data-icon="scissors"></span>
+      <div><h1>きりぺたっ</h1><p>3Dこうさくしつ</p></div>
+    </div>
+    <div class="history">
+      <button id="undo" data-icon="undo-2">もどす</button>
+      <button id="redo" data-icon="redo-2">やりなおす</button>
+      <span class="divider"></span>
+      <button id="clear" data-icon="trash-2">ぜんぶけす</button>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <div><h2>じゆうに つくろう<span data-icon="sparkles"></span></h2><p>かたちを おいて、きって、くっつけてみよう！</p></div>
+    </div>
+    <div class="workshop">
+      <aside class="palette" aria-labelledby="palette-title">
+        <div class="palette-heading"><span data-icon="shapes"></span><div><h3 id="palette-title">かたち</h3><p>タップして おこう</p></div></div>
+        <div id="shapes"></div>
+      </aside>
+      <section class="workspace" aria-label="3Dさぎょうだい">
+        <div id="viewport"></div>
+        <div class="stage-label"><span data-icon="box"></span>さぎょうだい</div>
+        <div class="stage-actions">
+          <button id="home" data-icon="scan-line" aria-label="みえかたをもどす" title="みえかたをもどす"></button>
+          <div><button id="zoom-in" data-icon="plus" aria-label="おおきくみる" title="おおきくみる"></button><button id="zoom-out" data-icon="minus" aria-label="ちいさくみる" title="ちいさくみる"></button></div>
+        </div>
+        <div class="tool-panel" id="tool-panel" hidden></div>
+        <div class="stage-hint" id="hint" role="status"><span data-icon="hand"></span><span>なにもないところを ドラッグで くるくる</span></div>
+        <div class="counter"><span class="counter-dot"></span><span id="count">かたち 3こ</span></div>
+      </section>
+    </div>
+    <nav class="dock" aria-label="こうさくのどうぐ">
+      <button data-mode="add" class="active"><span data-icon="plus"></span>おく</button>
+      <button data-mode="move"><span data-icon="move"></span>うごかす</button>
+      <button data-mode="cut"><span data-icon="scissors"></span>きる</button>
+      <button data-mode="glue"><span data-icon="link-2"></span>くっつける</button>
+    </nav>
+  </main>
+  <dialog id="clear-dialog">
+    <h2>ぜんぶ けす？</h2>
+    <p>さぎょうだいの かたちを ぜんぶ けすよ。</p>
+    <form method="dialog"><button value="cancel" autofocus>やめる</button><button value="clear" class="primary">ぜんぶけす</button></form>
+  </dialog>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

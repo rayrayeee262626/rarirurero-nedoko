@@ -1,0 +1,40 @@
+name: Publish Kiripeta to Cloudflare Pages
+
+on:
+  push:
+    branches: [codex/kiripeta-pages]
+    paths:
+      - .github/workflows/kiripeta-pages.yml
+      - managed-sites/kiripeta/**
+
+permissions:
+  contents: read
+
+concurrency: kiripeta-pages
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build the static site
+        working-directory: managed-sites/kiripeta
+        run: |
+          npm ci
+          npm run build
+      - name: Install Cloudflare CLI
+        run: npm exec --yes --package=wrangler@4.143.0 -- wrangler --version
+      - name: Verify the Kiripeta Pages project
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: f76e5aa4c68f52aa641c4e00da7be273
+        run: python3 managed-sites/kiripeta/prepare-pages.py
+      - name: Deploy Kiripeta
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: f76e5aa4c68f52aa641c4e00da7be273
+          WRANGLER_SEND_METRICS: 'false'
+        run: npm exec --yes --package=wrangler@4.143.0 -- wrangler pages deploy managed-sites/kiripeta/dist --project-name=kiripeta --branch=codex/kiripeta-pages
