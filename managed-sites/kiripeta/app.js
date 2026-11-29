@@ -185,7 +185,8 @@ function resetSheet() {
 }
 let history = []
 let historyIndex = -1
-const leafMeshes = () => solids.children.flatMap(object => object.isMesh ? [object] : object.children)
+const meshesOf = object => object.isMesh ? [object] : object.children
+const leafMeshes = () => solids.children.flatMap(meshesOf)
 const rootOf = mesh => mesh.parent === solids ? mesh : mesh.parent
 const panel = $('#tool-panel')
 const sheetHandle = $('#sheet-handle')
@@ -338,14 +339,14 @@ function activeButton(key, label) {
   return '<button data-transform="' + key + '" class="' + (moveMode === key ? 'active' : '') + '" aria-pressed="' + (moveMode === key) + '">' + label + '</button>'
 }
 function refresh() {
-  const root = selected && rootOf(selected)
+  const root = selected
   transform.detach()
   planeDisplay.visible = Boolean(mode === 'cut' && selected)
   sheetHandle.hidden = !planeDisplay.visible
   panel.classList.toggle('cut-panel', mode === 'cut')
   selection.visible = Boolean(selected && (mode === 'move' || mode === 'cut'))
   panel.hidden = !selected || !['cut', 'move'].includes(mode)
-  $('#count').textContent = 'かたち ' + leafMeshes().length + 'こ'
+  $('#count').textContent = 'かたち ' + solids.children.length + 'こ'
   updateHistory()
   if (mode === 'add') hint('なにもないところを ドラッグで くるくる')
   if (mode === 'move') {
@@ -388,10 +389,9 @@ function refresh() {
 
 function removeSelected() {
   if (!selected) return
-  const root = rootOf(selected)
+  const root = selected
   transform.detach()
-  if (root.isGroup) root.children.forEach(disposeMesh)
-  else disposeMesh(root)
+  meshesOf(root).forEach(disposeMesh)
   root.removeFromParent()
   selected = null
   commit()
@@ -399,16 +399,18 @@ function removeSelected() {
 }
 
 function updatePlane() {
-  selected.updateWorldMatrix(true, false)
+  selected.updateWorldMatrix(true, true)
   const normal = sheetAxis.clone().applyQuaternion(cut.rotation)
-  const vertices = selected.geometry.getAttribute('position')
   const point = new THREE.Vector3()
   let min = Infinity
   let max = -Infinity
-  for (let i = 0; i < vertices.count; i++) {
-    const distance = point.fromBufferAttribute(vertices, i).applyMatrix4(selected.matrixWorld).dot(normal)
-    min = Math.min(min, distance)
-    max = Math.max(max, distance)
+  for (const mesh of meshesOf(selected)) {
+    const vertices = mesh.geometry.getAttribute('position')
+    for (let i = 0; i < vertices.count; i++) {
+      const distance = point.fromBufferAttribute(vertices, i).applyMatrix4(mesh.matrixWorld).dot(normal)
+      min = Math.min(min, distance)
+      max = Math.max(max, distance)
+    }
   }
   bounds.setFromObject(selected, true)
   const center = bounds.getCenter(new THREE.Vector3())
@@ -420,43 +422,67 @@ function updatePlane() {
   return new THREE.Plane().setFromNormalAndCoplanarPoint(normal, center)
 }
 
-function ungroupSingle(group) {
-  if (group.isGroup && group.children.length === 1) {
-    solids.attach(group.children[0])
-    group.removeFromParent()
+function buildCutMesh(original, faces) {
+  const box = new THREE.Box3()
+  const point = new THREE.Vector3()
+  for (const face of faces) {
+    for (const vertex of face.points) box.expandByPoint(point.fromArray(vertex))
   }
+  const center = box.getCenter(new THREE.Vector3())
+  const piece = makeMesh(original.userData.type, faces.map(face => ({
+    ...face, points: face.points.map(vertex => point.fromArray(vertex).sub(center).toArray()),
+  })))
+  original.matrixWorld.decompose(piece.position, piece.quaternion, piece.scale)
+  piece.position.copy(center.applyMatrix4(original.matrixWorld))
+  return piece
 }
+
 function performCut() {
   if (!selected) return
   const worldPlane = updatePlane()
-  const localPlane = worldPlane.clone().applyMatrix4(selected.matrixWorld.clone().invert())
-  const pieces = splitSolid(selected.userData.faces, localPlane)
-  if (!pieces) {
+  const original = selected
+  const displacement = bounds.getSize(new THREE.Vector3()).length() * .115
+  const sides = [[], []]
+  const splitMeshes = []
+  const point = new THREE.Vector3()
+  for (const mesh of meshesOf(original)) {
+    const localPlane = worldPlane.clone().applyMatrix4(mesh.matrixWorld.clone().invert())
+    const faces = mesh.userData.faces
+    const pieces = splitSolid(faces, localPlane)
+    if (pieces) {
+      pieces.forEach((part, index) => sides[index].push({mesh, faces: part}))
+      splitMeshes.push(mesh)
+      continue
+    }
+    // A solid that the sheet misses belongs wholly to one side.
+    let furthest = 0
+    for (const face of faces) {
+      for (const vertex of face.points) {
+        const distance = localPlane.distanceToPoint(point.fromArray(vertex))
+        if (Math.abs(distance) > Math.abs(furthest)) furthest = distance
+      }
+    }
+    sides[furthest < 0 ? 1 : 0].push({mesh})
+  }
+  if (sides.some(side => !side.length)) {
     hint('シートが かたちの 中を とおるように うごかそう')
     return
   }
-  const original = selected
-  const formerRoot = rootOf(original)
-  const displacement = bounds.getSize(new THREE.Vector3()).length() * .115
-  const worldMatrix = original.matrixWorld.clone()
-  pieces.forEach((faces, index) => {
-    const piece = makeMesh(original.userData.type, faces)
-    const vertices = piece.geometry
-    vertices.computeBoundingBox()
-    const center = vertices.boundingBox.getCenter(new THREE.Vector3())
-    // Give each piece its own center of rotation.
-    piece.userData.faces = faces.map(face => ({
-      ...face, points: face.points.map(point => point.map((value, axis) => value - center.getComponent(axis))),
-    }))
-    piece.geometry.dispose()
-    piece.geometry = meshGeometry(piece.userData.faces)
-    worldMatrix.decompose(piece.position, piece.quaternion, piece.scale)
-    piece.position.copy(center.applyMatrix4(worldMatrix)).addScaledVector(worldPlane.normal, (index === 0 ? 1 : -1) * displacement)
-    solids.add(piece)
+  sides.forEach((side, index) => {
+    const pieces = side.map(({mesh, faces}) => {
+      if (!faces) {
+        solids.attach(mesh)
+        return mesh
+      }
+      const piece = buildCutMesh(mesh, faces)
+      solids.add(piece)
+      return piece
+    })
+    const result = pieces.length === 1 ? pieces[0] : groupShapes(pieces)
+    result.position.addScaledVector(worldPlane.normal, (index === 0 ? 1 : -1) * displacement)
   })
   original.removeFromParent()
-  disposeMesh(original)
-  ungroupSingle(formerRoot)
+  splitMeshes.forEach(disposeMesh)
   selected = null
   commit()
   refresh()
@@ -505,19 +531,24 @@ function pickGlue(mesh, face) {
   const turn = new THREE.Quaternion().setFromUnitVectors(source.normal, target.normal.clone().negate())
   moving.quaternion.premultiply(turn)
   moving.position.sub(source.center).applyQuaternion(turn).add(target.center)
-  const group = new THREE.Group()
-  group.position.copy(new THREE.Box3().setFromObject(fixed, true).union(new THREE.Box3().setFromObject(moving, true)).getCenter(new THREE.Vector3()))
-  solids.add(group)
-  for (const object of [fixed, moving]) {
-    if (object.isGroup) {
-      for (const child of [...object.children]) group.attach(child)
-      object.removeFromParent()
-    } else group.attach(object)
-  }
-  selected = mesh
+  selected = groupShapes([fixed, moving])
   setMode('move')
   commit()
-  hint('ぺたっ！ いっしょに うごかせるよ')
+  hint('ぺたっ！ ひとつの かたちに なったよ')
+}
+
+function groupShapes(objects) {
+  const group = new THREE.Group()
+  const union = new THREE.Box3()
+  const objectBox = new THREE.Box3()
+  for (const object of objects) union.union(objectBox.setFromObject(object, true))
+  union.getCenter(group.position)
+  solids.add(group)
+  for (const object of objects) {
+    for (const mesh of [...meshesOf(object)]) group.attach(mesh)
+    if (object.isGroup) object.removeFromParent()
+  }
+  return group
 }
 
 const ray = new THREE.Raycaster()
@@ -526,6 +557,7 @@ const canvas = renderer.domElement
 let sheetDrag = null
 
 function aimRay(event) {
+  solids.updateWorldMatrix(true, true)
   const rect = canvas.getBoundingClientRect()
   ray.setFromCamera(new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1), camera)
 }
@@ -558,7 +590,7 @@ function startSheetDrag(event) {
     const sheet = ray.intersectObject(planeMesh, false)[0]
     if (!sheet) return
     const solid = ray.intersectObjects(leafMeshes(), false)[0]
-    if (solid && solid.object !== selected) return
+    if (solid && rootOf(solid.object) !== selected) return
   }
   event.preventDefault()
   event.stopImmediatePropagation()
@@ -617,12 +649,13 @@ canvas.addEventListener('pointerup', event => {
     return
   }
   if (hit && mode === 'add') {
-    selected = hit.object
+    selected = rootOf(hit.object)
     setMode('move')
     return
   }
-  selected = hit?.object ?? null
-  resetSheet()
+  const nextSelection = hit ? rootOf(hit.object) : null
+  if (nextSelection !== selected) resetSheet()
+  selected = nextSelection
   refresh()
 })
 
@@ -675,7 +708,7 @@ setMode('add')
 renderer.setAnimationLoop(() => {
   orbit.update()
   scene.updateMatrixWorld(true)
-  if (selection.visible && selected) selection.box.setFromObject(mode === 'move' ? rootOf(selected) : selected, true)
+  if (selection.visible && selected) selection.box.setFromObject(selected, true)
   updateShadows()
   renderer.render(scene, camera)
   positionSheetHandle()
