@@ -11,6 +11,7 @@ const http=require('node:http'),fs=require('node:fs/promises'),path=require('nod
   await context.route('**/*',route=>route.request().url().startsWith('http://127.0.0.1:')?route.continue():route.fulfill({status:200,body:''}));
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  assert.equal(await page.locator('#share-x').isVisible(),false);
   await page.locator('#robot').evaluate(img=>img.decode());
   await page.evaluate(()=>document.getElementById('start').addEventListener('click',()=>window.testStartedAt=performance.now(),{capture:true,once:true}));
   await page.locator('#start').tap();
@@ -38,6 +39,15 @@ const http=require('node:http'),fs=require('node:fs/promises'),path=require('nod
   assert.ok(await page.locator('#message').evaluate(e=>e.firstElementChild.classList.contains('result-points')));
   assert.ok(await page.locator('#start').evaluate(e=>e.getBoundingClientRect().bottom<=innerHeight));
   assert.equal(await page.locator('#message .result-form').textContent(),expected.name+'になった！');
+  const share=page.locator('#share-x');assert.ok(await share.isVisible());
+  const href=new URL(await share.getAttribute('href'));
+  assert.equal(href.origin,'https://x.com');assert.equal(href.pathname,'/intent/post');
+  assert.equal(href.searchParams.get('url'),'https://rarirurero-tapping-public.pages.dev/');
+  assert.equal(href.searchParams.get('text'),`らりるれろタッピングで${score}ポイント獲得！\n${expected.name}になった！\n#らりるれろタッピング`);
+  assert.ok(await share.evaluate(e=>{const r=e.getBoundingClientRect();return r.height>=44&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth;}));
+  const popupPromise=page.waitForEvent('popup');await share.tap();const popup=await popupPromise;
+  await popup.waitForLoadState();assert.equal(new URL(popup.url()).searchParams.get('text'),href.searchParams.get('text'));await popup.close();
+
   assert.ok((await page.locator('#robot').getAttribute('src')).endsWith(expected.image));
   await page.locator('#robot').evaluate(img=>img.decode());
   assert.ok(await page.locator('#robot').evaluate(img=>img.naturalWidth>0));
@@ -49,7 +59,7 @@ const http=require('node:http'),fs=require('node:fs/promises'),path=require('nod
   await page.touchscreen.tap(target.x+target.width/2,target.y+target.height*.6);
   assert.equal(await page.locator('#score').textContent(),score,'Result cannot receive points');
   assert.equal(await page.locator('.reaction-motion').evaluate(e=>e.style.transform),'','Motion clears after finish');
-  await page.locator('#start').tap();assert.equal(await page.locator('#score').textContent(),'0');
+  await page.locator('#start').tap();assert.equal(await page.locator('#score').textContent(),'0');assert.equal(await share.isVisible(),false);
   assert.deepEqual(errors,[]);
   console.log(`PASS mobile touch ${viewport.width}x${viewport.height}: ${sent}/${sent} in-time taps, all 40 results decoded, image visible, bounded effects, deadline, replay, no browser errors`);
   await context.close();
