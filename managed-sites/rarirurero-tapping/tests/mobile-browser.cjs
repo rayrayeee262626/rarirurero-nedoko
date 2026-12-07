@@ -2,7 +2,7 @@ const {chromium}=require('playwright');
 const http=require('node:http'),fs=require('node:fs/promises'),path=require('node:path'),assert=require('node:assert/strict');
 (async()=>{
  const root=path.resolve(__dirname,'../dist');
- const server=http.createServer(async(req,res)=>{try{const file=path.join(root,new URL(req.url,'http://local').pathname==='/'?'index.html':new URL(req.url,'http://local').pathname);if(!file.startsWith(root+path.sep))throw Error();const data=await fs.readFile(file);res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':'text/html');res.end(data);}catch{res.writeHead(404);res.end();}});
+ const server=http.createServer(async(req,res)=>{try{const file=path.join(root,new URL(req.url,'http://local').pathname.endsWith('/')?new URL(req.url,'http://local').pathname+'index.html':new URL(req.url,'http://local').pathname);if(!file.startsWith(root+path.sep))throw Error();const data=await fs.readFile(file);res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':'text/html');res.end(data);}catch{res.writeHead(404);res.end();}});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,headless:true,args:['--no-sandbox']});
  try{
@@ -42,7 +42,17 @@ const http=require('node:http'),fs=require('node:fs/promises'),path=require('nod
   const share=page.locator('#share-x');assert.ok(await share.isVisible());
   const href=new URL(await share.getAttribute('href'));
   assert.equal(href.origin,'https://x.com');assert.equal(href.pathname,'/intent/post');
-  assert.equal(href.searchParams.get('url'),'https://rarirurero-tapping-public.pages.dev/');
+  const resultURL=new URL(href.searchParams.get('url'));
+  assert.equal(resultURL.origin,'https://rarirurero-tapping-public.pages.dev');
+  assert.equal(resultURL.pathname,'/share/'+expected.id+'/');
+  assert.equal(resultURL.searchParams.get('score'),score.replaceAll(',',''));
+  const shared=await context.newPage();
+  await shared.goto(`http://127.0.0.1:${server.address().port}${resultURL.pathname}${resultURL.search}`);
+  assert.equal(await shared.locator('#shared-score').textContent(),score+'ポイント獲得！');
+  assert.equal(await shared.locator('h1').textContent(),expected.name+'になった！');
+  await shared.locator('.result-image').evaluate(img=>img.decode());
+  assert.equal(await shared.locator('.play').getAttribute('href'),'/');
+  await shared.close();
   assert.equal(href.searchParams.get('text'),`らりるれろタッピングで${score}ポイント獲得！\n${expected.name}になった！\n#らりるれろタッピング`);
   assert.ok(await share.evaluate(e=>{const r=e.getBoundingClientRect();return r.height>=44&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth;}));
   const popupPromise=page.waitForEvent('popup');await share.tap();const popup=await popupPromise;

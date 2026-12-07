@@ -5,6 +5,7 @@ on:
     paths:
       - managed-sites/rarirurero-tapping/**
       - tools/tapping-deploy.py
+      - tools/tapping-build-share.py
       - .github/workflows/tapping-cloudflare.yml
 permissions:
   contents: read
@@ -23,8 +24,10 @@ jobs:
         run: |
           npm run check
           npm test
+          python3 tools/tapping-build-share.py
           cd managed-sites/rarirurero-tapping
           node tests/game.test.js
+          node tests/share.test.js
           node tests/reactions.test.js
           node --check dist/game.js
       - name: Mobile continuous-touch browser checks before deployment

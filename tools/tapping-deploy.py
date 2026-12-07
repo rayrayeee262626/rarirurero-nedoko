@@ -37,7 +37,8 @@ for attempt in range(8):
   assert json.loads(public('_tapping-project.json'))==MARKER
   manifest=json.loads((DIST/'manifest.json').read_text())
   assert len(manifest)==40
-  names=['index.html','game.js','config.js','reactions.js','style.css','results.js','manifest.json','assets/normal.png']+[f['image'] for f in manifest]
+  names=['index.html','game.js','config.js','reactions.js','style.css','results.js','manifest.json','share.css','share-page.js','assets/normal.png']+[f['image'] for f in manifest]
+  names += ['share/'+str(f['id'])+'/index.html' for f in manifest]
   def verify(name):
    assert hashlib.sha256(public(name)).digest()==hashlib.sha256((DIST/name).read_bytes()).digest(),'Public file mismatch: '+name
   with ThreadPoolExecutor(max_workers=6) as pool:list(pool.map(verify,names))
