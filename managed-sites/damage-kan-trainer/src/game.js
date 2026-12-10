@@ -1,5 +1,6 @@
 import {calculate, Field, Generations, Move, Pokemon, toID} from '@smogon/calc';
 import {roster, stats} from './roster.js';
+import mdRolls from './md-rolls.json' with {type: 'json'};
 
 export const QUESTION_COUNT = 10;
 export const MAX_GUESS = 2000; // 200% or more, in tenths of a percentage point.
@@ -26,23 +27,55 @@ export function resolve(attacker, defender, attack) {
   const field = new Field({gameType: 'Doubles', terrain});
   const result = calculate(champions, user, target, move, field);
   const [min, max] = result.range();
-  const hp = target.maxHP();
+  return question(attacker, defender, attack, {
+    hp: target.maxHP(), min, max, rolls: result.damage,
+    attackerTypes: user.types, defenderTypes: target.types,
+    type: result.move.type, category: move.category, spread,
+  });
+}
+
+const questionId = (attacker, defender, move) => [attacker.name, defender.name, move.name].join('/');
+
+export function preparedItem(attacker, defender) {
+  if (attacker.item === 'Weakness Policy') return {label: '攻撃・特攻＋2'};
+  if (attacker.item === 'Mirror Herb' && defender.ability !== 'Special Order') {
+    return {label: '攻撃＋2'};
+  }
+}
+
+function question(attacker, defender, move, result) {
+  const {hp, min, max, rolls, attackerTypes, defenderTypes, type, category, spread} = result;
   return {
-    id: [attacker.name, defender.name, attack.name].join('/'),
-    attacker: {...attacker, types: user.types},
-    defender: {...defender, types: target.types},
-    move: {...attack, type: result.move.type, category: move.category, spread},
-    terrain, hp, min, max, rolls: result.damage,
+    id: questionId(attacker, defender, move),
+    attacker: {...attacker, types: attackerTypes, preparedItem: preparedItem(attacker, defender)},
+    defender: {...defender, types: defenderTypes},
+    move: {...move, type, category, spread},
+    terrain: attacker.terrain ?? defender.terrain, hp, min, max, rolls,
     low: Math.round(min * 1000 / hp), high: Math.round(max * 1000 / hp),
   };
 }
 
-export function createPool() {
+export function matchups() {
   return roster.flatMap(attacker => roster.filter(defender => defender !== attacker)
     // Avoid the ordering dependency between Mega Evolution and Intimidate.
     .filter(defender => !(attacker.mega || defender.mega) ||
       ![attacker, defender].some(set => set.ability === 'Intimidate'))
-    .flatMap(defender => attacker.moves.map(move => resolve(attacker, defender, move))));
+    .flatMap(defender => attacker.moves.map(move => ({
+      id: questionId(attacker, defender, move), attacker, defender, move,
+    }))));
+}
+
+export function createPool() {
+  return matchups().map(({id, attacker, defender, move}) => {
+    if (!attacker.md && !defender.md) return resolve(attacker, defender, move);
+    const data = mdRolls[id];
+    if (!data) throw new Error(`Missing verified M-D rolls: ${id}`);
+    const [attackerTypes, defenderTypes, type, category, spread, hp, rolls] = data;
+    return question(attacker, defender, move, {
+      attackerTypes, defenderTypes, type, category, spread, hp, rolls,
+      min: rolls[0], max: rolls[rolls.length - 1],
+    });
+  });
 }
 
 export function createRound(pool, random = Math.random) {
@@ -65,6 +98,9 @@ export function validateRoster() {
         set.sp.reduce((sum, value) => sum + value, 0) !== 66) {
       throw new Error(`Invalid SP: ${set.name}`);
     }
+    if (!set.label || !set.abilityLabel || !set.itemLabel || !set.natureLabel ||
+        set.moves.some(move => !move.label)) throw new Error(`Missing translation: ${set.name}`);
+    if (set.md) continue; // M-D sets are checked with the corresponding simulator data.
     for (const [data, names] of [
       [champions.species, [set.name]], [champions.abilities, [set.ability]],
       [champions.items, [set.item]], [champions.natures, [set.nature]],

@@ -17,7 +17,8 @@ function card(set, role, modifier) {
     <dl class="details">
       <div><dt>性格</dt><dd>${set.natureLabel}</dd></div>
       <div><dt>特性</dt><dd>${set.abilityLabel}</dd></div>
-      <div><dt>持ち物</dt><dd>${set.itemLabel}</dd></div>
+      <div><dt>持ち物</dt><dd>${set.itemLabel}${set.preparedItem ? `（消費済み・${set.preparedItem.label}）` : ''}</dd></div>
+      ${set.status ? `<div><dt>状態</dt><dd>${set.status === 'brn' ? 'やけど' : 'もうどく'}（道具発動済み）</dd></div>` : ''}
     </dl>
     <div class="sp-title">能力ポイント</div>
     <dl class="sp">${statLabels.map((label, i) => `<div class="${set.sp[i] ? 'invested' : ''}"><dt>${label}</dt><dd>${set.sp[i]}</dd></div>`).join('')}</dl>
@@ -81,7 +82,7 @@ function start(pool) {
         <button class="primary" id="action">回答する</button>
       </section>
       <details class="rules"><summary>出題条件と採点</summary>
-        <p>防御側はHP満タン。表示された2体の場に出たときの特性を反映し、メガシンカは完了済みです。天候・状態異常・味方の補助はありません。範囲技は複数体に当たる場合で計算します。最大HPを超える計算ダメージもそのまま表示します。</p>
+        <p>防御側はHP満タン。表示された2体の場に出たときの特性を反映し、メガシンカは完了済みです。天候や味方の補助はありません。道具による状態異常や能力ランクは、カードに表示される場合に反映します。範囲技は複数体に当たる場合で計算します。最大HPを超える計算ダメージもそのまま表示します。</p>
         <p>正解は小数第1位に丸めた乱数範囲です。範囲内は100点。範囲外は、最も近い端までのズレを100点から引きます。1パーセントポイントのズレで1点減点し、最低は0点です。「200%以上」は、正解範囲に200%以上が含まれていれば100点です。</p>
       </details>`;
 

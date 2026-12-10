@@ -55,8 +55,18 @@ jobs:
           for file in index.html game.js style.css THIRD_PARTY_NOTICES.txt; do
             path="/$file"
             if [[ "$file" == index.html ]]; then path=/; fi
-            curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 25 \
-              "$url$path?release=$GITHUB_SHA" --output "$RUNNER_TEMP/damage-kan-$file"
-            cmp "dist/$file" "$RUNNER_TEMP/damage-kan-$file"
+            downloaded="$RUNNER_TEMP/damage-kan-$file"
+            for attempt in {1..10}; do
+              if curl --fail --silent --show-error --max-time 15 \
+                "$url$path?release=$GITHUB_SHA&check=$attempt" --output "$downloaded" &&
+                cmp -s "dist/$file" "$downloaded"; then
+                break
+              fi
+              if [[ "$attempt" == 10 ]]; then
+                echo "::error::Public $file does not match the build"
+                exit 1
+              fi
+              sleep 5
+            done
           done
           echo "Verified production: $url/" >> "$GITHUB_STEP_SUMMARY"

@@ -28,45 +28,83 @@ function simSet(set, stats) {
   };
 }
 
-function simulate(question, multiplier, stats) {
-  const battle = new Battle({formatid: 'gen9championsdoublescustomgame'});
-  const spare = {species: 'Magikarp', moves: ['Splash'], level: 50};
-  battle.setPlayer('p1', {team: [simSet(question.attacker, stats), spare]});
-  battle.setPlayer('p2', {team: [simSet(question.defender, stats), spare]});
-  if (battle.requestState === 'teampreview') battle.makeChoices('team 12', 'team 12');
-  try {
-    const attacker = battle.p1.active[0];
-    const target = battle.p2.active[0];
-    assert.equal(target.maxhp, question.hp, question.id);
-    const move = battle.dex.getActiveMove(question.move.name);
-    battle.runEvent('ModifyType', attacker, target, move, move);
-    assert.equal(move.type, question.move.type, question.id);
-    const targets = move.target === 'allAdjacent' || move.target === 'allAdjacentFoes';
-    assert.equal(targets, question.move.spread, question.id);
-    move.spreadHit = targets;
-    move.willCrit = false;
-    battle.randomizer = base => Math.floor(base * multiplier / 100);
-    if (!battle.runEvent('TryHit', target, attacker, move)) return 0;
-    return battle.actions.getDamage(attacker, target, move, true) || 0;
-  } finally {
-    battle.destroy();
+function simulate(question, stats, preparedItem) {
+  const {attacker: attackerSet, defender: defenderSet, move: attack} = question;
+  const rolls = [];
+  let metadata;
+  for (let multiplier = 85; multiplier <= 100; multiplier++) {
+    const battle = new Battle({formatid: 'gen9championsdoublescustomgame', seed: [1, 2, 3, 4]});
+    const spare = {species: 'Magikarp', moves: ['Splash'], level: 50};
+    try {
+      battle.setPlayer('p1', {team: [simSet(attackerSet, stats), spare]});
+      battle.setPlayer('p2', {team: [simSet(defenderSet, stats), spare]});
+      if (battle.requestState === 'teampreview') battle.makeChoices('team 12', 'team 12');
+      const attacker = battle.p1.active[0];
+      const target = battle.p2.active[0];
+      for (const [pokemon, set] of [[attacker, attackerSet], [target, defenderSet]]) {
+        if (set.status) {
+          const effect = battle.dex.items.get(set.item);
+          assert.ok(pokemon.trySetStatus(set.status, pokemon, effect), question.id);
+        }
+      }
+      if (preparedItem(attackerSet, defenderSet)) {
+        const previousAttack = attacker.boosts.atk;
+        if (attackerSet.item === 'Mirror Herb') attacker.itemState.boosts = {atk: 2};
+        assert.ok(attacker.useItem(), question.id);
+        assert.equal(attacker.boosts.atk, previousAttack + 2, question.id);
+      }
+      let move = battle.dex.getActiveMove(attack.name);
+      battle.setActiveMove(move, attacker, target);
+      battle.singleEvent('ModifyType', move, null, attacker, target, move, move);
+      battle.singleEvent('ModifyMove', move, null, attacker, target, move, move);
+      move = battle.runEvent('ModifyType', attacker, target, move, move);
+      move = battle.runEvent('ModifyMove', attacker, target, move, move);
+      const spread = move.target === 'allAdjacent' || move.target === 'allAdjacentFoes';
+      metadata = [attacker.getTypes(), target.getTypes(), move.type, move.category, spread, target.maxhp];
+      move.spreadHit = spread;
+      move.willCrit = false;
+      battle.randomizer = base => Math.floor(base * multiplier / 100);
+      const hits = battle.singleEvent('TryHit', move, null, target, attacker, move) &&
+        battle.runEvent('TryHit', target, attacker, move);
+      rolls.push(hits ? battle.actions.getDamage(attacker, target, move, true) || 0 : 0);
+    } finally {
+      battle.destroy();
+    }
   }
+  return [...metadata, rolls];
 }
 
 async function verify() {
-  const {createPool} = await import('../src/game.js');
+  const {matchups, preparedItem, resolve, validateRoster} = await import('../src/game.js');
   const {roster, stats} = await import('../src/roster.js');
-  const validator = TeamValidator.get('gen9championsvgc2026regmc');
-  for (const set of roster) {
-    assert.equal(validator.validateSet(simSet(set, stats), {}), null, set.name);
+  validateRoster();
+  const validator = TeamValidator.get('gen9championsvgc2026regmd');
+  const problems = roster.flatMap(set => (validator.validateSet(simSet(set, stats), {}) ?? [])
+    .map(problem => `${set.name}: ${problem}`));
+  assert.deepEqual(problems, []);
+  const pool = matchups();
+  const records = {};
+  for (const entry of pool) {
+    const observed = simulate(entry, stats, preparedItem);
+    const {id, attacker, defender, move} = entry;
+    if (attacker.md || defender.md) {
+      records[id] = observed;
+      continue;
+    }
+    const q = resolve(attacker, defender, move);
+    const rolls = Array.isArray(q.rolls) ? q.rolls : Array(16).fill(q.rolls);
+    assert.deepEqual(observed, [
+      q.attacker.types, q.defender.types, q.move.type, q.move.category, q.move.spread, q.hp, rolls,
+    ], id);
   }
-  const pool = createPool();
-  for (const question of pool) {
-    const expected = Array.isArray(question.rolls) ? question.rolls : Array(16).fill(question.rolls);
-    const observed = Array.from({length: 16}, (_, i) => simulate(question, i + 85, stats));
-    assert.deepEqual(observed, expected, question.id);
+  const data = path.join(__dirname, '../src/md-rolls.json');
+  if (process.argv.includes('--write')) {
+    const rows = Object.entries(records).map(([key, value]) => `  ${JSON.stringify(key)}: ${JSON.stringify(value)}`);
+    fs.writeFileSync(data, `{\n${rows.join(',\n')}\n}\n`);
+  } else {
+    assert.deepEqual(JSON.parse(fs.readFileSync(data, 'utf8')), records);
   }
-  console.log(`M-C set legality: ${roster.length}/${roster.length}. Damage rolls: ${pool.length * 16}/${pool.length * 16}.`);
+  console.log(`M-D set legality: ${roster.length}/${roster.length}. Damage rolls: ${pool.length * 16}/${pool.length * 16}.`);
 }
 
 verify().catch(error => {
